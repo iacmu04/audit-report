@@ -2856,6 +2856,7 @@
                     else if (item.risk_level.includes("ต่ำ")) riskCounts["ต่ำ"]++;
 
                     (item.items || []).forEach(sub => {
+                        if (!sub || sub.status === 'ไม่มีข้อเสนอแนะ') return;
                         yrTotalRecs++;
                         grandTotalRecs++;
                         if (sub.status === 'ดำเนินการแล้ว') {
@@ -6980,9 +6981,10 @@
                     const recCounts = { "ดำเนินการแล้ว": 0, "อยู่ระหว่างดำเนินการ": 0, "ยังไม่ได้ชี้แจง": 0 };
                     yrItems.forEach(item => {
                         (item.items || []).forEach(sub => {
+                            if (!sub || sub.status === 'ไม่มีข้อเสนอแนะ') return;
                             if (sub.status === 'ดำเนินการแล้ว') recCounts["ดำเนินการแล้ว"]++;
                             else if (sub.status === 'อยู่ระหว่างดำเนินการ') recCounts["อยู่ระหว่างดำเนินการ"]++;
-                            else recCounts["ยังไม่ได้ชี้แจง"]++;
+                            else if (sub.status === 'ยังไม่ได้ชี้แจง') recCounts["ยังไม่ได้ชี้แจง"]++;
                         });
                     });
 
@@ -7370,9 +7372,10 @@
 
                     filteredData.filter(d => d.year === item.year && normalizeMainTopic(d.main_topic) === normalizeMainTopic(item.topic)).forEach(rec => {
                         (rec.items || []).forEach(s => {
+                            if (!s || s.status === 'ไม่มีข้อเสนอแนะ') return;
                             if (s.status === 'ดำเนินการแล้ว') doneCount++;
                             else if (s.status === 'อยู่ระหว่างดำเนินการ') inProgCount++;
-                            else unclarifiedCount++;
+                            else if (s.status === 'ยังไม่ได้ชี้แจง') unclarifiedCount++;
                         });
                     });
 
@@ -7493,10 +7496,11 @@
 
                     topicRecords.forEach(item => {
                         (item.items || []).forEach(s => {
+                            if (!s || s.status === 'ไม่มีข้อเสนอแนะ') return;
                             recTotal++;
                             if (s.status === 'ดำเนินการแล้ว') done++;
                             else if (s.status === 'อยู่ระหว่างดำเนินการ') inProg++;
-                            else unclarified++;
+                            else if (s.status === 'ยังไม่ได้ชี้แจง') unclarified++;
                         });
                     });
                     const pct = recTotal > 0 ? Math.round((done / recTotal) * 100) : 0;
