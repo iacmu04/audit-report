@@ -2039,23 +2039,80 @@
                 console.warn("Local cache read error:", e);
             }
 
+            const normalizeRoundStr = (val) => {
+                const s = String(val || '').trim();
+                const m = s.match(/^(25\d{2})-0?(\d{1,2})-01$/);
+                if (m) return `${parseInt(m[2], 10)}/${m[1]}`;
+                return s;
+            };
+
             try {
-                // Parallel direct fetch of Report, Clarify, User, AuditReport, and Master_Config sheets
-                const [reportRows, clarifyRows, userRows, auditReportRows, masterConfigRows] = await Promise.all([
-                    fetchSheetCSV('Report'),
-                    fetchSheetCSV('Clarify'),
-                    fetchSheetCSV('User').catch(() => []),
-                    fetchSheetCSV('AuditReport').catch(() => []),
-                    fetchSheetCSV('Master_Config').catch(() => [])
-                ]);
+                let reportRows = [];
+                let clarifyRows = [];
+                let userRows = [];
+                let auditReportRows = [];
+                let masterConfigRows = [];
+                let gscriptOptions = null;
+
+                // Primary: Fetch unfiltered data via Apps Script Web App (immune to active Filters in Google Sheets!)
+                let loadedViaAppsScript = false;
+                try {
+                    const gsRes = await fetch(DEFAULT_GSCRIPT_URL + "?t=" + Date.now());
+                    if (gsRes.ok) {
+                        const gsJson = await gsRes.json();
+                        if (gsJson && gsJson.status === 'success' && Array.isArray(gsJson.data) && gsJson.data.length > 0) {
+                            reportRows = gsJson.data.filter(r => r._source === 'Report');
+                            clarifyRows = gsJson.data.filter(r => r._source === 'Clarify');
+                            auditReportRows = gsJson.data.filter(r => r._source === 'AuditReport');
+                            userRows = Array.isArray(gsJson.users) ? gsJson.users : [];
+                            gscriptOptions = gsJson.options || null;
+                            loadedViaAppsScript = reportRows.length > 0;
+                        }
+                    }
+                } catch (gsErr) {
+                    console.warn("Apps Script GET fallback to CSV:", gsErr);
+                }
+
+                // Fallback: Direct gviz CSV fetch if Apps Script GET is unavailable
+                if (!loadedViaAppsScript) {
+                    const [rCsv, cCsv, uCsv, aCsv, mCsv] = await Promise.all([
+                        fetchSheetCSV('Report'),
+                        fetchSheetCSV('Clarify'),
+                        fetchSheetCSV('User').catch(() => []),
+                        fetchSheetCSV('AuditReport').catch(() => []),
+                        fetchSheetCSV('Master_Config').catch(() => [])
+                    ]);
+                    reportRows = rCsv;
+                    clarifyRows = cCsv;
+                    userRows = uCsv;
+                    auditReportRows = aCsv;
+                    masterConfigRows = mCsv;
+                }
 
                 if (Array.isArray(userRows) && userRows.length > 0) {
                     systemUsers = userRows;
                     try { localStorage.setItem('audit_cached_users', JSON.stringify(userRows)); } catch(e){}
                 }
 
-                // Phase 0: Process Master_Config for Year-Department mapping & Topic pairings & Rounds
-                if (Array.isArray(masterConfigRows) && masterConfigRows.length > 0) {
+                // Phase 0: Process options from Apps Script or Master_Config CSV
+                if (gscriptOptions && typeof gscriptOptions === 'object') {
+                    if (gscriptOptions.deptByYear && typeof gscriptOptions.deptByYear === 'object' && Object.keys(gscriptOptions.deptByYear).length > 0) {
+                        DYNAMIC_DEPT_BY_YEAR = gscriptOptions.deptByYear;
+                    }
+                    if (Array.isArray(gscriptOptions.rounds) && gscriptOptions.rounds.length > 0) {
+                        DYNAMIC_MEETING_ROUNDS = gscriptOptions.rounds.map(normalizeRoundStr).filter(Boolean);
+                    }
+                    if (gscriptOptions.pradenMapping && typeof gscriptOptions.pradenMapping === 'object') {
+                        Object.keys(gscriptOptions.pradenMapping).forEach(k => {
+                            const normMain = normalizeMainTopic(k);
+                            if (!MASTER_PRADEN_MAP[normMain]) MASTER_PRADEN_MAP[normMain] = [];
+                            (gscriptOptions.pradenMapping[k] || []).forEach(subOpt => {
+                                const s = String(subOpt || '').trim();
+                                if (s && !MASTER_PRADEN_MAP[normMain].includes(s)) MASTER_PRADEN_MAP[normMain].push(s);
+                            });
+                        });
+                    }
+                } else if (Array.isArray(masterConfigRows) && masterConfigRows.length > 0) {
                     DYNAMIC_DEPT_BY_YEAR = {};
                     const configRounds = [];
                     const configYears = [];
@@ -2068,7 +2125,7 @@
                             if (!DYNAMIC_DEPT_BY_YEAR[dYear].includes(dName)) DYNAMIC_DEPT_BY_YEAR[dYear].push(dName);
                         }
 
-                        const rOpt = String(r['round_option'] || '').trim();
+                        const rOpt = normalizeRoundStr(r['round_option'] || '');
                         if (rOpt && !configRounds.includes(rOpt)) configRounds.push(rOpt);
 
                         const yOpt = String(r['year_option'] || '').trim();
@@ -2136,7 +2193,7 @@
                         prev_finding_id: prevFid,
                         year: String(r['ปี'] || r['year'] || '2570').trim(),
                         department: dText,
-                        meeting_round: String(r['รอบการประชุม คตส.'] || r['meeting_round'] || '').trim(),
+                        meeting_round: normalizeRoundStr(r['รอบการประชุม คตส.'] || r['meeting_round'] || ''),
                         main_topic: String(r['กิจกรรม'] || r['ประเด็นหลัก'] || r['Activity / Topic'] || r['main_topic'] || '').trim(),
                         sub_topic: String(r['ประเด็น'] || r['ประเด็นย่อย'] || r['sub_topic'] || '').trim(),
                         type: String(r['ประเภท'] || r['type'] || 'ข้อตรวจพบปีปัจจุบัน').trim(),
@@ -2167,7 +2224,7 @@
                     // Col J in Clarify: สถานะการดำเนินงาน / สถานะผลการดำเนินงาน
                     const rawStat = String(r['สถานะผลการดำเนินงาน'] || r['สถานะการดำเนินงาน'] || r['Action Status'] || (r._rawCells && r._rawCells[9]) || '').trim();
                     // Col L in Clarify: รอบการชี้แจง คตส.
-                    const clarifyRound = String(r['รอบการชี้แจง คตส.'] || r['รอบการชี้แจง'] || r['clarify_round'] || r['Clarify Round'] || (r._rawCells && r._rawCells[11]) || '').trim();
+                    const clarifyRound = normalizeRoundStr(r['รอบการชี้แจง คตส.'] || r['รอบการชี้แจง'] || r['clarify_round'] || r['Clarify Round'] || (r._rawCells && r._rawCells[11]) || '');
 
                     if (clarifyRound) loadedClarifyRounds.add(clarifyRound);
 
@@ -2311,7 +2368,7 @@
                         const rawRisk = String(r['ระดับความเสี่ยง'] || r['Risk Level'] || r['risk_level'] || 'ต่ำ').trim();
                         const cleanRisk = rawRisk.replace(/\(ต่อ\)|ต่อ/g, '').trim() || 'ต่ำ';
                         const yearVal = String(r['ปี'] || r['year'] || '2570').trim();
-                        const meetRound = String(r['รอบการประชุม คตส.'] || r['meeting_round'] || '').trim();
+                        const meetRound = normalizeRoundStr(r['รอบการประชุม คตส.'] || r['meeting_round'] || '');
                         const mainTop = String(r['กิจกรรม'] || r['ประเด็นหลัก'] || r['Activity / Topic'] || r['main_topic'] || '').trim();
                         const subTop = String(r['ประเด็น'] || r['ประเด็นย่อย'] || r['sub_topic'] || '').trim();
                         const typeVal = String(r['ประเภท'] || r['type'] || 'ข้อตรวจพบปีปัจจุบัน').trim();
@@ -2422,22 +2479,22 @@
 
         function normalizeMainTopic(text) {
             if (!text) return "ด้านการดำเนินงาน";
-            // Normalize Thai Sara Am variations (\u0E4D\u0E32 -> ำ)
-            let str = String(text).replace(/\u0E4D\u0E32/g, 'ำ').trim();
+            // Normalize Thai Sara Am variations (\u0E4D\u0E32 -> ำ) and remove stray spaces for reliable grouping
+            let str = String(text).replace(/\u0E4D\u0E32/g, 'ำ').replace(/\s+/g, '').trim();
             
-            // 1. ด้านผลการดำเนินงาน = ด้านผลการดําเนินงานและการบริหาร
+            // 1. ด้านผลการดำเนินงาน + ด้านผลการดำเนินงานและการบริหาร
             if (str.includes("ผลการดำเนินงาน") || str.includes("ผลงาน")) {
                 return "ด้านผลการดำเนินงาน";
             }
-            // 2. ด้านการเงิน = ด้านการเงินและบัญชี
+            // 2. ด้านการเงิน + ด้านการเงินและการบัญชี + ด้านการเงินและบัญชี
             if (str.includes("การเงิน") || str.includes("บัญชี")) {
                 return "ด้านการเงิน";
             }
-            // 3. ด้านการปฏิบัติตามกฎระเบียบ = ด้านการปฏิบัติตามกฎ ระเบียบ ข้อบังคับ
+            // 3. ด้านการปฏิบัติตามกฎระเบียบ + ด้านการปฏิบัติตามกฎ ระเบียบ ข้อบังคับ
             if (str.includes("กฎ") || str.includes("ระเบียบ") || str.includes("ข้อบังคับ") || str.includes("ปฏิบัติตาม")) {
                 return "ด้านการปฏิบัติตามกฎระเบียบ";
             }
-            // 4. ด้านการดำเนินงาน = ด้านการดำเนินงานและการบริหาร
+            // 4. ด้านการดำเนินงาน + ด้านการดำเนินงานและการบริหาร
             if (str.includes("ดำเนินงาน") || str.includes("การบริหาร")) {
                 return "ด้านการดำเนินงาน";
             }
