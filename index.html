@@ -15,6 +15,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <!-- Google Identity Services (GIS) API for Google Sign-In -->
     <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <!-- SheetJS (XLSX) for Clean Plain-Text Excel Export -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 
     <script>
         tailwind.config = {
@@ -485,6 +487,10 @@
                     <i class="fa-solid fa-file-pdf"></i> ส่งออกรายงาน PDF (4 รูปแบบ)
                 </button>
 
+                <button onclick="exportCleanExcel()" class="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 text-white font-bold rounded-xl transition flex items-center gap-1.5 shadow-md shadow-emerald-900/15 cursor-pointer" title="ส่งออกข้อมูลเป็นไฟล์ Excel ข้อความล้วน (ไม่มีโค้ด HTML)">
+                    <i class="fa-solid fa-file-excel"></i> ส่งออก Excel (ข้อความล้วน)
+                </button>
+
                 <button id="btn-add-new-record" onclick="openFormModal()" class="px-4 py-2 bg-[#A393EB] hover:bg-[#8e7ee3] text-white font-bold rounded-xl transition flex items-center gap-1.5 shadow-md shadow-[#A393EB]/30">
                     <i class="fa-solid fa-plus"></i> เพิ่มประเด็นใหม่ (ปี 2570)
                 </button>
@@ -740,6 +746,10 @@
                         <i class="fa-solid fa-chevron-right text-xs"></i>
                     </button>
                 </div>
+
+                <button onclick="exportCleanExcel()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer" title="ส่งออกรายการในตารางนี้เป็นไฟล์ Excel (ข้อความล้วน ไม่มีโค้ด HTML)">
+                    <i class="fa-solid fa-file-excel"></i> Export Excel
+                </button>
 
                 <span id="record-count-tag" class="text-xs font-bold bg-[#A393EB] text-white px-3.5 py-1.5 rounded-xl shadow-xs">
                     แสดงผล 0 รายการ
@@ -1301,7 +1311,7 @@
 
                 <div>
                     <h4 class="font-bold text-slate-900 text-base md:text-lg mb-2 flex items-center gap-2">
-                        <i class="fa-solid fa-magnifying-glass-chart text-[#A393EB]"></i> ข้อตรวจพบ / รายละเอียดประเด็น (ชีท Report)
+                        <i class="fa-solid fa-magnifying-glass-chart text-[#A393EB]"></i> ข้อตรวจพบ / รายละเอียดประเด็น (ชีท Report / Clarify)
                     </h4>
                     <div id="modal-finding-text" class="finding-content p-4 bg-purple-50/40 border border-purple-200/60 rounded-xl leading-relaxed text-sm md:text-base text-slate-800 overflow-x-auto">
                         --
@@ -1310,7 +1320,7 @@
 
                 <div>
                     <h4 class="font-bold text-slate-900 text-base md:text-lg mb-2 flex items-center gap-2">
-                        <i class="fa-solid fa-lightbulb text-emerald-500"></i> ข้อเสนอแนะ & การชี้แจง (ชีท Clarify)
+                        <i class="fa-solid fa-lightbulb text-emerald-500"></i> ข้อเสนอแนะ & การชี้แจง (ชีท Clarify / Report)
                     </h4>
                     <div id="modal-recommendations-list" class="space-y-3">
                         <!-- Recommendation items injected here -->
@@ -2142,11 +2152,14 @@
                     consolidatedData.push(newRecord);
                 });
 
-                // Phase 2: Attach Clarify items
+                // Phase 2: Attach Clarify items (supports multi-row recommendations per Finding_ID + Clarify Col H finding fallback)
                 let matchedClarify = 0;
                 const loadedClarifyRounds = new Set();
+                const clarifyFindingsByFid = {};
                 clarifyRows.forEach(r => {
-                    const fid = String(r['Finding_ID'] || r['finding_id'] || (r._rawCells && r._rawCells[0]) || '').trim();
+                    let fid = String(r['Finding_ID'] || r['finding_id'] || (r._rawCells && r._rawCells[0]) || '').trim();
+                    // Col H in Clarify: ข้อตรวจพบ
+                    const clarFindingText = String(r['ข้อตรวจพบ'] || r['Finding'] || r['finding'] || (r._rawCells && r._rawCells[7]) || '').trim();
                     // Col I in Clarify: ข้อเสนอแนะ
                     const recText = String(r['ข้อเสนอแนะ'] || r['Recommendation'] || r['recommendation'] || (r._rawCells && r._rawCells[8]) || '').trim();
                     // Col K in Clarify: รายละเอียดการชี้แจง / รายละเอียดผลการดำเนินงาน
@@ -2157,6 +2170,33 @@
                     const clarifyRound = String(r['รอบการชี้แจง คตส.'] || r['รอบการชี้แจง'] || r['clarify_round'] || r['Clarify Round'] || (r._rawCells && r._rawCells[11]) || '').trim();
 
                     if (clarifyRound) loadedClarifyRounds.add(clarifyRound);
+
+                    // Fallback matching when Finding_ID is left blank in Clarify (match uniquely by Year + Dept + Sub-topic + Type)
+                    if (!fid) {
+                        const cYear = String(r['ปี'] || r['year'] || (r._rawCells && r._rawCells[1]) || '').trim();
+                        const cDept = String(r['ส่วนงาน'] || r['department'] || (r._rawCells && r._rawCells[2]) || '').trim();
+                        const cSub = String(r['ประเด็น'] || r['ประเด็นย่อย'] || r['sub_topic'] || (r._rawCells && r._rawCells[4]) || '').trim();
+                        const cType = String(r['ประเภท'] || r['type'] || (r._rawCells && r._rawCells[6]) || '').trim();
+                        if (cYear && cDept && cSub) {
+                            const candidates = consolidatedData.filter(d =>
+                                d.year === cYear &&
+                                d.department === cDept &&
+                                d.sub_topic === cSub &&
+                                (!cType || d.type === cType)
+                            );
+                            if (candidates.length === 1) {
+                                fid = candidates[0].finding_id;
+                            }
+                        }
+                    }
+
+                    // Collect Clarify Col H finding text so we can populate finding if Report Col I is empty
+                    if (fid && reportMap[fid] && clarFindingText && clarFindingText !== '-') {
+                        if (!clarifyFindingsByFid[fid]) clarifyFindingsByFid[fid] = [];
+                        if (!clarifyFindingsByFid[fid].includes(clarFindingText)) {
+                            clarifyFindingsByFid[fid].push(clarFindingText);
+                        }
+                    }
 
                     // Rules:
                     // 1. If Col I has recommendation, but Col K is empty -> 'ยังไม่ได้ชี้แจง'
@@ -2185,18 +2225,29 @@
                         }
                     }
 
-                    if (recText || clarText || rawStat) {
+                    // Only attach actual Clarify items (with recommendation or clarification) so blank Clarify rows don't block Report Col J fallback
+                    if (hasRec || hasClar) {
                         const recItem = {
                             recommendation: hasRec ? recText : 'ไม่มีข้อเสนอแนะ',
                             clarification: hasClar ? clarText : 'ยังไม่มีข้อมูลชี้แจง',
                             status: finalStatus,
-                            clarify_round: clarifyRound
+                            clarify_round: clarifyRound,
+                            sub_finding: clarFindingText || ''
                         };
 
                         if (fid && reportMap[fid]) {
                             reportMap[fid].items.push(recItem);
                             matchedClarify++;
                         }
+                    }
+                });
+
+                // Populate finding from Clarify Col H whenever Report Col I is blank
+                Object.keys(clarifyFindingsByFid).forEach(fid => {
+                    const rec = reportMap[fid];
+                    if (rec && (!rec.finding || rec.finding === '-')) {
+                        rec.finding = clarifyFindingsByFid[fid].join('\n\n');
+                        rec.finding_source = 'Clarify';
                     }
                 });
 
@@ -2209,7 +2260,16 @@
                     if (p.items.length > 0) {
                         const validItems = p.items.filter(i => i.status !== 'ไม่มีข้อเสนอแนะ');
                         if (validItems.length === 0) {
-                            p.overall_status = 'ไม่มีข้อเสนอแนะ';
+                            if (p.initial_rec && p.initial_rec !== '-' && p.initial_rec !== 'ไม่มี' && p.initial_rec !== 'ไม่มีข้อเสนอแนะ') {
+                                p.overall_status = 'ยังไม่ได้ชี้แจง';
+                                p.items = [{
+                                    recommendation: p.initial_rec,
+                                    clarification: 'ยังไม่มีข้อมูลชี้แจง',
+                                    status: 'ยังไม่ได้ชี้แจง'
+                                }];
+                            } else {
+                                p.overall_status = 'ไม่มีข้อเสนอแนะ';
+                            }
                         } else if (validItems.every(i => i.status === 'ดำเนินการแล้ว')) {
                             p.overall_status = 'ดำเนินการแล้ว';
                         } else if (validItems.some(i => i.status === 'อยู่ระหว่างดำเนินการ')) {
@@ -2310,8 +2370,10 @@
                             }
                         }
 
+                        const existingBase = reportMap[fid];
                         const newRecord = {
                             finding_id: fid,
+                            prev_finding_id: (existingBase && existingBase.prev_finding_id) ? existingBase.prev_finding_id : '',
                             year: yearVal,
                             department: dText,
                             meeting_round: meetRound,
@@ -3019,7 +3081,11 @@
                 const modalFindingEl = document.getElementById("modal-finding-text");
                 if (modalFindingEl) {
                     if (item.finding && item.finding.trim() && item.finding.trim() !== '-') {
-                        modalFindingEl.innerHTML = item.finding;
+                        let renderedFinding = item.finding;
+                        if (!/<[a-z][\s\S]*>/i.test(renderedFinding)) {
+                            renderedFinding = renderedFinding.replace(/\n/g, '<br>');
+                        }
+                        modalFindingEl.innerHTML = renderedFinding;
                     } else {
                         modalFindingEl.innerHTML = '<span class="text-slate-400 italic">ไม่มีรายละเอียดข้อตรวจพบ</span>';
                     }
@@ -3044,12 +3110,19 @@
                             subBadge = `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-200">🔴 ยังไม่ได้ชี้แจง</span>`;
                         }
 
+                        const roundBadge = sub.clarify_round
+                            ? `<span class="ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-purple-100 text-purple-800 border border-purple-200">รอบชี้แจง ${sub.clarify_round}</span>`
+                            : '';
+
                         subBox.innerHTML = `
-                            <div class="flex justify-between items-center font-bold text-slate-800">
-                                <span class="text-sm md:text-base font-bold text-slate-900">ข้อเสนอแนะข้อที่ ${idx + 1}:</span>
+                            <div class="flex flex-wrap justify-between items-center gap-2 font-bold text-slate-800">
+                                <div class="flex items-center flex-wrap">
+                                    <span class="text-sm md:text-base font-bold text-slate-900">ข้อเสนอแนะข้อที่ ${idx + 1}:</span>
+                                    ${roundBadge}
+                                </div>
                                 ${subBadge}
                             </div>
-                            <p class="text-slate-800 font-medium text-xs md:text-sm leading-relaxed">${sub.recommendation || '-'}</p>
+                            <p class="whitespace-pre-line text-slate-800 font-medium text-xs md:text-sm leading-relaxed">${sub.recommendation || '-'}</p>
                             <div class="pt-2 border-t border-slate-200 text-blue-900">
                                 <strong class="block text-sm md:text-base font-bold text-blue-800 mb-1">ชี้แจง:</strong>
                                 <p class="whitespace-pre-line text-xs md:text-sm text-slate-700 leading-relaxed">${sub.clarification || 'ยังไม่มีข้อมูลชี้แจง'}</p>
@@ -3295,62 +3368,54 @@
             }
         }
 
-        // Sanitize & format tables copied from Microsoft Word / Excel / Google Sheets
+        // Sanitize & format content (text + tables) copied from Microsoft Word / Excel / Google Docs
         function cleanWordHtml(rawHtml) {
             if (!rawHtml) return "";
             let html = rawHtml;
-            // Remove comments and Office XML
+            // Remove comments, style blocks, Office XML, meta/link, and namespaced tags (o:p, w:*, v:*)
             html = html.replace(/<!--[\s\S]*?-->/gi, "");
             html = html.replace(/<style[\s\S]*?<\/style>/gi, "");
+            html = html.replace(/<script[\s\S]*?<\/script>/gi, "");
             html = html.replace(/<xml[\s\S]*?<\/xml>/gi, "");
+            html = html.replace(/<(meta|link)[^>]*>/gi, "");
             html = html.replace(/<o:p>[\s\S]*?<\/o:p>/gi, "");
             html = html.replace(/<\/?[a-z0-9]+:[a-z0-9]+[^>]*>/gi, "");
 
             try {
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, "text/html");
-                const tables = doc.querySelectorAll("table");
-                if (tables.length === 0) return "";
+                const body = doc.body;
+                if (!body || !body.innerHTML.trim()) return "";
 
-                tables.forEach(tbl => {
-                    tbl.removeAttribute("class");
+                // Strip bloated Word/Office attributes across all elements (keep colspan, rowspan, href, src, alt)
+                const allowedAttrs = new Set(["colspan", "rowspan", "href", "src", "alt"]);
+                body.querySelectorAll("*").forEach(el => {
+                    Array.from(el.attributes).forEach(attr => {
+                        if (!allowedAttrs.has(attr.name.toLowerCase())) {
+                            el.removeAttribute(attr.name);
+                        }
+                    });
+                });
+
+                // Unwrap plain <span> and <font> wrappers to keep stored HTML compact & clean
+                body.querySelectorAll("span, font").forEach(sp => {
+                    while (sp.firstChild) {
+                        sp.parentNode.insertBefore(sp.firstChild, sp);
+                    }
+                    sp.remove();
+                });
+
+                // Apply clean styling to tables
+                body.querySelectorAll("table").forEach(tbl => {
                     tbl.className = "finding-table";
-                    tbl.style.width = "100%";
-                    tbl.style.borderCollapse = "collapse";
-                    tbl.style.margin = "10px 0";
-                    tbl.style.fontSize = "13px";
-                    tbl.style.border = "1px solid #cbd5e1";
-
-                    const cells = tbl.querySelectorAll("td, th");
-                    cells.forEach(cell => {
-                        cell.removeAttribute("class");
+                    tbl.querySelectorAll("td, th").forEach(cell => {
                         cell.style.border = "1px solid #cbd5e1";
                         cell.style.padding = "6px 10px";
                         cell.style.verticalAlign = "top";
-                        cell.style.minWidth = "40px";
-                        cell.querySelectorAll("p").forEach(p => {
-                            p.style.margin = "0 0 4px 0";
-                            p.removeAttribute("class");
-                        });
-                        cell.querySelectorAll("span").forEach(sp => {
-                            sp.removeAttribute("class");
-                            sp.style.fontFamily = "";
-                        });
                     });
-
-                    const thead = tbl.querySelector("thead");
-                    if (thead) {
-                        thead.querySelectorAll("th, td").forEach(th => {
-                            th.style.backgroundColor = "#f8fafc";
-                            th.style.fontWeight = "bold";
-                            th.style.color = "#0f172a";
-                        });
-                    }
                 });
 
-                const wrapper = doc.createElement("div");
-                tables.forEach(tbl => wrapper.appendChild(tbl));
-                return wrapper.innerHTML;
+                return body.innerHTML.replace(/&nbsp;/gi, " ").trim();
             } catch (err) {
                 console.error("cleanWordHtml error:", err);
                 return "";
@@ -3374,17 +3439,234 @@
                     }
                 }
 
-                // 2. Check for pasted HTML table (from Word, Excel, Docs)
+                // 2. Check for pasted HTML (Word, Excel, Docs tables or rich text)
                 const html = e.clipboardData.getData("text/html");
-                if (html && (html.toLowerCase().includes("<table") || html.toLowerCase().includes("mso-"))) {
-                    const cleanedTable = cleanWordHtml(html);
-                    if (cleanedTable) {
+                if (html && (html.toLowerCase().includes("<table") || html.toLowerCase().includes("mso-") || html.toLowerCase().includes("msonormal"))) {
+                    const cleaned = cleanWordHtml(html);
+                    if (cleaned) {
                         e.preventDefault();
-                        insertHtmlAtCursor(cleanedTable + "<p><br></p>");
+                        insertHtmlAtCursor(cleaned + "<p><br></p>");
                         syncFindingEditor();
                         return;
                     }
                 }
+            }
+        }
+
+        // ==========================================
+        // CLEAN PLAIN-TEXT CONVERTER & EXCEL EXPORT
+        // ==========================================
+        function stripHtmlToPlainText(raw) {
+            if (raw === null || raw === undefined) return "";
+            let str = String(raw);
+            if (!str.trim()) return "";
+
+            // Strip HTML comments, style, script, xml, and Office namespace tags (e.g. <o:p>)
+            str = str.replace(/<!--[\s\S]*?-->/gi, "");
+            str = str.replace(/<style[\s\S]*?<\/style>/gi, "");
+            str = str.replace(/<script[\s\S]*?<\/script>/gi, "");
+            str = str.replace(/<xml[\s\S]*?<\/xml>/gi, "");
+            str = str.replace(/<\/?[a-z0-9]+:[a-z0-9]+[^>]*>/gi, "");
+
+            const hasHtmlLike = /<\/?(?:p|div|br|span|table|thead|tbody|tfoot|tr|td|th|ul|ol|li|b|strong|i|em|u|img|a|h[1-6]|font|blockquote|pre|hr)\b[^>]*>/i.test(str)
+                || /&(?:nbsp|amp|lt|gt|quot|#\d+|#x[0-9a-f]+);/i.test(str);
+
+            if (!hasHtmlLike) {
+                return str.replace(/\u00A0/g, " ").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+            }
+
+            try {
+                const parser = new DOMParser();
+                const doc = parser.parseFromString("<div>" + str + "</div>", "text/html");
+                const root = doc.body.firstElementChild || doc.body;
+
+                // Convert images to readable plain-text label
+                root.querySelectorAll("img").forEach(img => {
+                    const alt = (img.getAttribute("alt") || "").trim();
+                    const label = alt ? `[รูปภาพ: ${alt}]` : "[รูปภาพแนบ]";
+                    img.replaceWith(doc.createTextNode(" " + label + " "));
+                });
+
+                // Format HTML tables cleanly row-by-row with " | " separators
+                root.querySelectorAll("table").forEach(tbl => {
+                    const lines = [];
+                    tbl.querySelectorAll("tr").forEach(tr => {
+                        const cells = Array.from(tr.children)
+                            .filter(el => el.tagName === "TD" || el.tagName === "TH")
+                            .map(cell => (cell.textContent || "").replace(/\u00A0/g, " ").replace(/\s+/g, " ").trim());
+                        if (cells.some(c => c.length > 0)) {
+                            lines.push(cells.join(" | "));
+                        }
+                    });
+                    tbl.replaceWith(doc.createTextNode("\n" + lines.join("\n") + "\n"));
+                });
+
+                // Convert <br> to line break
+                root.querySelectorAll("br").forEach(br => br.replaceWith(doc.createTextNode("\n")));
+
+                // Prefix list items cleanly
+                root.querySelectorAll("li").forEach(li => {
+                    li.insertBefore(doc.createTextNode("\n- "), li.firstChild);
+                });
+
+                // Ensure block elements end with a newline
+                root.querySelectorAll("p, div, h1, h2, h3, h4, h5, h6, blockquote, pre").forEach(el => {
+                    if (el !== root) {
+                        el.appendChild(doc.createTextNode("\n"));
+                    }
+                });
+
+                let text = root.textContent || "";
+                text = text
+                    .replace(/\u00A0/g, " ")
+                    .replace(/\r\n/g, "\n")
+                    .replace(/\r/g, "\n")
+                    .split("\n")
+                    .map(line => line.replace(/[ \t]+/g, " ").trim())
+                    .join("\n")
+                    .replace(/\n{3,}/g, "\n\n")
+                    .trim();
+                return text;
+            } catch (err) {
+                return str
+                    .replace(/<br\s*\/?>/gi, "\n")
+                    .replace(/<\/(p|div|tr|li|h[1-6])>/gi, "\n")
+                    .replace(/<\/(td|th)>/gi, " | ")
+                    .replace(/<[^>]+>/g, "")
+                    .replace(/&nbsp;/gi, " ")
+                    .replace(/&amp;/gi, "&")
+                    .replace(/&lt;/gi, "<")
+                    .replace(/&gt;/gi, ">")
+                    .replace(/&quot;/gi, '"')
+                    .replace(/&#39;/gi, "'")
+                    .replace(/\n{3,}/g, "\n\n")
+                    .trim();
+            }
+        }
+
+        function safeExcelCell(text) {
+            const clean = stripHtmlToPlainText(text);
+            // Excel max characters per cell is 32,767
+            return clean.length > 32700 ? clean.slice(0, 32700) + "... (ตัดข้อความส่วนเกิน)" : clean;
+        }
+
+        function exportCleanExcel() {
+            const list = (Array.isArray(filteredData) && filteredData.length > 0) ? [...filteredData].reverse() : [];
+            if (list.length === 0) {
+                alert("ไม่มีข้อมูลสำหรับส่งออกตามเงื่อนไขตัวกรองปัจจุบัน");
+                return;
+            }
+
+            // Sheet 1: 1 row per Finding (Summary view, clean plain text)
+            const summaryRows = list.map((item, idx) => {
+                const items = Array.isArray(item.items) ? item.items : [];
+                const validRecs = items.filter(it => it && it.status !== 'ไม่มีข้อเสนอแนะ');
+                const displayItems = validRecs.length > 0 ? validRecs : items;
+
+                const recCombined = displayItems.length > 1
+                    ? displayItems.map((it, i) => `${i + 1}) ${stripHtmlToPlainText(it.recommendation || '-')}`).join("\n")
+                    : stripHtmlToPlainText((displayItems[0] && displayItems[0].recommendation) || item.initial_rec || 'ไม่มีข้อเสนอแนะ');
+
+                const clarCombined = displayItems.length > 1
+                    ? displayItems.map((it, i) => `${i + 1}) [${it.status || 'ยังไม่ได้ชี้แจง'}] ${stripHtmlToPlainText(it.clarification || 'ยังไม่มีข้อมูลชี้แจง')}`).join("\n")
+                    : stripHtmlToPlainText((displayItems[0] && displayItems[0].clarification) || '-');
+
+                const clarifyRounds = [...new Set(items.map(it => String(it.clarify_round || '').trim()).filter(Boolean))].join(", ");
+
+                return {
+                    "ลำดับ": idx + 1,
+                    "Finding_ID": item.finding_id || "",
+                    "ปีงบประมาณ": item.year || "",
+                    "ส่วนงาน": item.department || "",
+                    "รอบการประชุม คตส.": item.meeting_round || "",
+                    "ประเภทการตรวจ": item.type || "",
+                    "กิจกรรม (ประเด็นหลัก)": item.main_topic || "",
+                    "ประเด็น (ประเด็นย่อย)": item.sub_topic || "",
+                    "ระดับความเสี่ยง": item.risk_level || "",
+                    "ข้อตรวจพบ": safeExcelCell(item.finding || ""),
+                    "ข้อเสนอแนะ": safeExcelCell(recCombined),
+                    "ชี้แจง": safeExcelCell(clarCombined),
+                    "สถานะผลการดำเนินงาน": item.overall_status || "",
+                    "รอบการชี้แจง คตส.": clarifyRounds,
+                    "รายงานฉบับเต็ม": formatSharePointUrl(item.report_url) || ""
+                };
+            });
+
+            // Sheet 2: 1 row per Recommendation item (Expanded Clarify view, clean plain text)
+            const detailRows = [];
+            list.forEach(item => {
+                const items = (Array.isArray(item.items) && item.items.length > 0)
+                    ? item.items
+                    : [{
+                        recommendation: item.initial_rec || 'ไม่มีข้อเสนอแนะ',
+                        clarification: '-',
+                        status: item.overall_status || 'ไม่มีข้อเสนอแนะ',
+                        clarify_round: ''
+                    }];
+
+                const cleanFinding = safeExcelCell(item.finding || "");
+                items.forEach((sub, sIdx) => {
+                    detailRows.push({
+                        "Finding_ID": item.finding_id || "",
+                        "ปีงบประมาณ": item.year || "",
+                        "ส่วนงาน": item.department || "",
+                        "รอบการประชุม คตส.": item.meeting_round || "",
+                        "ประเภทการตรวจ": item.type || "",
+                        "กิจกรรม (ประเด็นหลัก)": item.main_topic || "",
+                        "ประเด็น (ประเด็นย่อย)": item.sub_topic || "",
+                        "ระดับความเสี่ยง": item.risk_level || "",
+                        "ข้อตรวจพบ": cleanFinding,
+                        "ข้อเสนอแนะข้อที่": sIdx + 1,
+                        "ข้อเสนอแนะ": safeExcelCell(sub.recommendation || "-"),
+                        "สถานะรายข้อ": sub.status || "",
+                        "ชี้แจง": safeExcelCell(sub.clarification || "ยังไม่มีข้อมูลชี้แจง"),
+                        "รอบการชี้แจง คตส.": sub.clarify_round || "",
+                        "สถานะโดยรวม": item.overall_status || ""
+                    });
+                });
+            });
+
+            const now = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            const dateStr = `${now.getFullYear() + 543}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+            if (typeof XLSX !== "undefined" && XLSX.utils) {
+                const wb = XLSX.utils.book_new();
+
+                const ws1 = XLSX.utils.json_to_sheet(summaryRows);
+                ws1["!cols"] = [
+                    { wch: 7 }, { wch: 14 }, { wch: 10 }, { wch: 30 }, { wch: 15 },
+                    { wch: 18 }, { wch: 24 }, { wch: 24 }, { wch: 14 }, { wch: 55 },
+                    { wch: 50 }, { wch: 45 }, { wch: 20 }, { wch: 15 }, { wch: 35 }
+                ];
+                XLSX.utils.book_append_sheet(wb, ws1, "สรุปรายประเด็น");
+
+                const ws2 = XLSX.utils.json_to_sheet(detailRows);
+                ws2["!cols"] = [
+                    { wch: 14 }, { wch: 10 }, { wch: 30 }, { wch: 15 }, { wch: 18 },
+                    { wch: 24 }, { wch: 24 }, { wch: 14 }, { wch: 55 }, { wch: 14 },
+                    { wch: 50 }, { wch: 20 }, { wch: 45 }, { wch: 15 }, { wch: 20 }
+                ];
+                XLSX.utils.book_append_sheet(wb, ws2, "แยกข้อเสนอแนะรายข้อ");
+
+                XLSX.writeFile(wb, `AuditReport_PlainText_${dateStr}.xlsx`);
+            } else {
+                // Fallback to UTF-8 BOM CSV if SheetJS CDN is unavailable offline
+                const headers = Object.keys(summaryRows[0]);
+                const escCsv = val => '"' + String(val ?? '').replace(/"/g, '""') + '"';
+                const csvLines = [
+                    headers.map(escCsv).join(','),
+                    ...summaryRows.map(row => headers.map(h => escCsv(row[h])).join(','))
+                ];
+                const blob = new Blob(["\uFEFF" + csvLines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `AuditReport_PlainText_${dateStr}.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
             }
         }
 
