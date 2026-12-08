@@ -1501,7 +1501,7 @@
                 <div class="pt-2 border-t border-slate-200">
                     <div class="flex justify-between items-center mb-2">
                         <label class="font-bold text-slate-800 flex items-center gap-1.5">
-                            <i class="fa-solid fa-list-check text-amber-500"></i> รายการข้อเสนอแนะ & ผลการชี้แจงรายข้อ (ระบุสถานะแยกรายข้อ)
+                            <i class="fa-solid fa-list-check text-amber-500"></i> รายการข้อเสนอแนะ & ชี้แจงรายข้อ (ระบุสถานะแยกรายข้อ)
                         </label>
                         <button type="button" onclick="addFormRecItem()" class="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-xs transition shadow-sm flex items-center gap-1">
                             <i class="fa-solid fa-plus"></i> เพิ่มข้อเสนอแนะย่อย
@@ -3855,7 +3855,7 @@
             const container = document.getElementById("form-rec-items-container");
             container.innerHTML = "";
             (item.items || []).forEach(sub => {
-                addFormRecItem(sub.recommendation, sub.clarification, sub.status);
+                addFormRecItem(sub.recommendation, sub.clarification, sub.status, sub.clarify_round || "");
             });
             if ((item.items || []).length === 0) addFormRecItem();
 
@@ -3869,35 +3869,99 @@
             select.innerHTML = subTopics.map(s => `<option value="${s}">${s}</option>`).join("");
         }
 
-        function addFormRecItem(recTxt = '', clarifyTxt = '', statusVal = 'อยู่ระหว่างดำเนินการ') {
+        function updateRecStatusSelectStyle(selectEl) {
+            if (!selectEl) return;
+            const val = selectEl.value;
+            selectEl.classList.remove(
+                'bg-emerald-50', 'border-emerald-300', 'text-emerald-900',
+                'bg-amber-50', 'border-amber-300', 'text-amber-900',
+                'bg-rose-50', 'border-rose-300', 'text-rose-900',
+                'bg-slate-100', 'border-slate-300', 'text-slate-700'
+            );
+            if (val === 'ดำเนินการแล้ว') {
+                selectEl.classList.add('bg-emerald-50', 'border-emerald-300', 'text-emerald-900');
+            } else if (val === 'อยู่ระหว่างดำเนินการ') {
+                selectEl.classList.add('bg-amber-50', 'border-amber-300', 'text-amber-900');
+            } else if (val === 'ไม่มีข้อเสนอแนะ') {
+                selectEl.classList.add('bg-slate-100', 'border-slate-300', 'text-slate-700');
+            } else {
+                selectEl.classList.add('bg-rose-50', 'border-rose-300', 'text-rose-900');
+            }
+        }
+
+        function renumberFormRecItems() {
+            const cards = document.querySelectorAll('#form-rec-items-container > div');
+            cards.forEach((card, i) => {
+                const badge = card.querySelector('.rec-item-num-badge');
+                const title = card.querySelector('.rec-item-title');
+                if (badge) badge.textContent = i + 1;
+                if (title) title.textContent = `ข้อเสนอแนะย่อยที่ ${i + 1}`;
+            });
+        }
+
+        function removeFormRecItem(btn) {
+            const card = btn.closest('.rec-item-card');
+            if (card) {
+                card.remove();
+                renumberFormRecItems();
+            }
+        }
+
+        function addFormRecItem(recTxt = '', clarifyTxt = '', statusVal = 'อยู่ระหว่างดำเนินการ', clarifyRound = '') {
             const container = document.getElementById("form-rec-items-container");
             const idx = container.children.length + 1;
-            
+            const normStatus = ['ดำเนินการแล้ว', 'อยู่ระหว่างดำเนินการ', 'ยังไม่ได้ชี้แจง', 'ไม่มีข้อเสนอแนะ'].includes(statusVal)
+                ? statusVal
+                : 'ยังไม่ได้ชี้แจง';
+
             const div = document.createElement("div");
-            div.className = "p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2 relative";
+            div.className = "rec-item-card p-3.5 bg-slate-50/90 border border-slate-200 rounded-2xl space-y-2.5 relative shadow-xs";
+            div.dataset.clarifyRound = clarifyRound || '';
             div.innerHTML = `
-                <div class="flex justify-between items-center font-bold text-slate-700">
-                    <span>ข้อเสนอแนะย่อยที่ ${idx}</span>
-                    <button type="button" onclick="this.parentElement.parentElement.remove();" class="text-red-500 hover:text-red-700 text-xs">
+                <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        <div class="flex items-center gap-1.5">
+                            <span class="rec-item-num-badge w-5 h-5 rounded-full bg-[#A393EB] text-white text-[11px] font-bold flex items-center justify-center shadow-xs">${idx}</span>
+                            <span class="rec-item-title font-bold text-slate-800 text-xs sm:text-sm">ข้อเสนอแนะย่อยที่ ${idx}</span>
+                        </div>
+                        <select onchange="updateRecStatusSelectStyle(this)" class="rec-item-status py-1 pl-2.5 pr-7 border rounded-lg text-xs font-bold outline-none cursor-pointer transition shadow-2xs">
+                            <option value="อยู่ระหว่างดำเนินการ">🟡 อยู่ระหว่างดำเนินการ</option>
+                            <option value="ดำเนินการแล้ว">🟢 ดำเนินการแล้ว</option>
+                            <option value="ยังไม่ได้ชี้แจง">🔴 ยังไม่ได้ชี้แจง</option>
+                            <option value="ไม่มีข้อเสนอแนะ">⚪ ไม่มีข้อเสนอแนะ</option>
+                        </select>
+                    </div>
+                    <button type="button" onclick="removeFormRecItem(this)" class="px-2 py-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg text-xs font-semibold transition flex items-center gap-1">
                         <i class="fa-solid fa-trash-can"></i> ลบข้อนี้
                     </button>
                 </div>
+
                 <div>
-                    <input type="text" placeholder="ระบุข้อเสนอแนะย่อย..." value="${recTxt}" class="rec-item-txt w-full p-2 bg-white border border-slate-200 rounded-lg text-xs outline-none">
+                    <label class="block text-[11px] font-bold text-slate-600 mb-1">
+                        <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i>ข้อเสนอแนะ
+                    </label>
+                    <textarea rows="2" placeholder="ระบุรายละเอียดข้อเสนอแนะย่อย..." class="rec-item-txt w-full p-2.5 bg-white border border-slate-200 rounded-xl text-xs leading-relaxed text-slate-800 outline-none focus:ring-2 focus:ring-[#A393EB] focus:border-[#A393EB] overflow-y-auto custom-scrollbar resize-y min-h-[60px]"></textarea>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
-                    <div class="md:col-span-2">
-                        <input type="text" placeholder="ระบุรายละเอียดผลการดำเนินงานชี้แจง..." value="${clarifyTxt}" class="rec-item-clarify w-full p-2 bg-blue-50/50 border border-blue-200 rounded-lg text-xs outline-none">
-                    </div>
-                    <div>
-                        <select class="rec-item-status w-full p-2 bg-white border border-slate-200 rounded-lg text-xs font-bold">
-                            <option value="อยู่ระหว่างดำเนินการ" ${statusVal === 'อยู่ระหว่างดำเนินการ' ? 'selected' : ''}>🟡 อยู่ระหว่างดำเนินการ</option>
-                            <option value="ดำเนินการแล้ว" ${statusVal === 'ดำเนินการแล้ว' ? 'selected' : ''}>🟢 ดำเนินการแล้ว</option>
-                            <option value="ยังไม่ได้ชี้แจง" ${statusVal === 'ยังไม่ได้ชี้แจง' ? 'selected' : ''}>🔴 ยังไม่ได้ชี้แจง</option>
-                        </select>
-                    </div>
+
+                <div>
+                    <label class="block text-[11px] font-bold text-blue-700 mb-1">
+                        <i class="fa-solid fa-comment-dots text-blue-500 mr-1"></i>ชี้แจง
+                    </label>
+                    <textarea rows="2" placeholder="ระบุรายละเอียดการชี้แจง..." class="rec-item-clarify w-full p-2.5 bg-blue-50/40 border border-blue-200 rounded-xl text-xs leading-relaxed text-slate-800 outline-none focus:ring-2 focus:ring-blue-400 focus:border-blue-400 overflow-y-auto custom-scrollbar resize-y min-h-[60px]"></textarea>
                 </div>
             `;
+
+            // Set values via DOM properties to safely preserve quotes and line breaks
+            const recArea = div.querySelector('.rec-item-txt');
+            const clarArea = div.querySelector('.rec-item-clarify');
+            const statSelect = div.querySelector('.rec-item-status');
+            if (recArea) recArea.value = recTxt || '';
+            if (clarArea) clarArea.value = clarifyTxt || '';
+            if (statSelect) {
+                statSelect.value = normStatus;
+                updateRecStatusSelectStyle(statSelect);
+            }
+
             container.appendChild(div);
         }
 
@@ -3909,14 +3973,25 @@
                 items.push({
                     recommendation: el.querySelector('.rec-item-txt').value.trim(),
                     clarification: el.querySelector('.rec-item-clarify').value.trim(),
-                    status: el.querySelector('.rec-item-status').value
+                    status: el.querySelector('.rec-item-status').value,
+                    clarify_round: el.dataset.clarifyRound || ''
                 });
             });
 
             let overallStat = 'ยังไม่ได้ชี้แจง';
             if (items.length > 0) {
-                if (items.every(i => i.status === 'ดำเนินการแล้ว')) overallStat = 'ดำเนินการแล้ว';
-                else overallStat = 'อยู่ระหว่างดำเนินการ';
+                const validItems = items.filter(i => i.status !== 'ไม่มีข้อเสนอแนะ');
+                if (validItems.length === 0) {
+                    overallStat = 'ไม่มีข้อเสนอแนะ';
+                } else if (validItems.every(i => i.status === 'ดำเนินการแล้ว')) {
+                    overallStat = 'ดำเนินการแล้ว';
+                } else if (validItems.some(i => i.status === 'อยู่ระหว่างดำเนินการ')) {
+                    overallStat = 'อยู่ระหว่างดำเนินการ';
+                } else {
+                    overallStat = 'ยังไม่ได้ชี้แจง';
+                }
+            } else {
+                overallStat = 'ไม่มีข้อเสนอแนะ';
             }
 
             const record = {
